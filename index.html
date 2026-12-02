@@ -606,6 +606,21 @@ input:-webkit-autofill:focus {
       </div>
     </div>
     <div class="card">
+      <div class="card-header"><span class="card-title">🏖 Days off (leave, trips)</span></div>
+      <div class="card-body" style="padding:20px">
+        <div style="font-size:12.5px;color:var(--text-2);line-height:1.7;margin-bottom:10px">
+          Work days are Mon, Tue, Wed, Fri, Sat (not BC holidays). Days in these periods are not shown as “no appointments”.
+        </div>
+        <div id="offRangesList"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+          <span style="font-size:13px">Days off from</span><input type="date" class="form-input" id="offFromS" style="width:auto;padding:6px 8px">
+          <span style="font-size:13px">to</span><input type="date" class="form-input" id="offToS" style="width:auto;padding:6px 8px">
+          <input type="text" class="form-input" id="offLabelS" placeholder="Note (optional)" style="width:150px;padding:6px 8px">
+          <button class="btn btn-primary btn-sm" onclick="addOffRange('offFromS','offToS','offLabelS')">Add</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
       <div class="card-header"><span class="card-title">💲 Price List (Fresha)</span></div>
       <div class="card-body" style="padding:20px">
         <div style="font-size:12.5px;color:var(--text-2);line-height:1.7;margin-bottom:12px">
@@ -962,7 +977,7 @@ let apptProducts = [];
 let productOnlyItems = [];
 let amountManualOverride = false; // true when user has manually edited Amount
 let listManual = false;            // true when user has manually edited "Price before discount"
-const APP_VERSION = '2.6 (2026-12-01)';
+const APP_VERSION = '2.7 (2026-12-01)';
 
 // ══ FIREBASE SYNC with Email/Password Auth ══
 // Only Tak's own account can read/write (Firebase rules check the uid).
@@ -1056,6 +1071,7 @@ function save(){
     services: DB.services,
     payPeriods: DB.payPeriods || [],
     daysOff: DB.daysOff || [],
+    offRanges: getOffRanges(),
     schemaVersion: DB.schemaVersion || 1,
     updatedAt: Date.now()
   };
@@ -1122,6 +1138,7 @@ async function pullFromFirebase(retried=false){
       if(remote.services && remote.services.length && remote.services[0].category !== undefined) DB.services = remote.services;
       DB.payPeriods = remote.payPeriods || [];
       DB.daysOff = remote.daysOff || [];
+      DB.offRanges = remote.offRanges || null;
       DB.schemaVersion = remote.schemaVersion || 1;
       localStorage.setItem('stylistDB', JSON.stringify({...DB, updatedAt: remoteTime}));
       showSyncStatus('✓ Synced', 'var(--green)');
@@ -1230,6 +1247,7 @@ function load(){
       if(p.services && p.services.length && p.services[0].category !== undefined) DB.services = p.services;
       DB.payPeriods = p.payPeriods || [];
       DB.daysOff = p.daysOff || [];
+      DB.offRanges = p.offRanges || null;
       DB.schemaVersion = p.schemaVersion || 1;
     }
   } catch(e){}
@@ -1635,7 +1653,35 @@ function renderDashboard(){
     </tr>`).join('');
 }
 
-// ══ WORK DAYS WITH NO APPOINTMENTS (Thu, Sun, BC holidays; days off excluded) ══
+// ══ WORK DAYS WITH NO APPOINTMENTS ══
+// Work days = Mon, Tue, Wed, Fri, Sat, minus BC holidays, minus days off (single days + periods)
+const WORK_DOWS=[1,2,3,5,6];
+const DEFAULT_OFF_RANGES=[
+  {from:'2026-04-23',to:'2026-05-12',label:'日本に一時帰国'},
+  {from:'2026-09-16',to:'2026-09-23',label:'バケーション'},
+  {from:'2026-11-09',to:'2026-11-15',label:'家族責任休暇'},
+  {from:'2026-11-24',to:'2027-01-02',label:'育休'},
+  {from:'2027-02-22',to:'2027-03-14',label:'日本に一時帰国(予定)'}];
+function getOffRanges(){ if(!Array.isArray(DB.offRanges)) DB.offRanges=DEFAULT_OFF_RANGES.map(r=>({...r})); return DB.offRanges; }
+function offRangeOf(s){ return getOffRanges().find(r=>r.from<=s && s<=r.to); }
+function addOffRange(fromId,toId,labelId){
+  let f=document.getElementById(fromId).value, t=document.getElementById(toId).value;
+  const label=labelId?(document.getElementById(labelId).value||'').trim():'';
+  if(!f||!t){ toast('Pick both dates'); return; }
+  if(t<f) [f,t]=[t,f];
+  getOffRanges().push({from:f,to:t,label}); DB.offRanges.sort((a,b)=>a.from.localeCompare(b.from));
+  [fromId,toId,labelId].forEach(id=>{ const e=id&&document.getElementById(id); if(e) e.value=''; });
+  save(); renderDashboard(); renderOffRanges(); toast(`✓ Days off ${f} → ${t}`);
+}
+function removeOffRange(i){ getOffRanges().splice(i,1); save(); renderDashboard(); renderOffRanges(); }
+function renderOffRanges(){
+  const el=document.getElementById('offRangesList'); if(!el) return;
+  const rs=getOffRanges();
+  el.innerHTML=rs.length?rs.map((r,i)=>`<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
+      <span class="mono" style="font-weight:600">${r.from} → ${r.to}</span><span style="color:var(--text-3);flex:1">${esc(r.label||'')}</span>
+      <button class="btn btn-danger" style="padding:3px 8px" onclick="removeOffRange(${i})">🗑</button></div>`).join('')
+    :'<div style="font-size:13px;color:var(--text-3)">No periods yet</div>';
+}
 function ymd(y,m,d){ return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
 function nthMonday(y,m,n){ const d=new Date(y,m,1); const first=1+((8-d.getDay())%7); return first+7*(n-1); }
 function bcHolidays(y){
@@ -1660,9 +1706,9 @@ function missingWorkDays(y,m){
   for(let d=1; d<=last; d++){
     const s=ymd(y,m,d); if(s>=today) break; if(s<first) continue;
     const dow=new Date(y,m,d).getDay();
-    if(!(dow===4||dow===0||hol[s])) continue;
-    if(off.has(s)||have.has(s)) continue;
-    out.push({date:s, why:hol[s]||(dow===4?'Thu':'Sun')});
+    if(!WORK_DOWS.includes(dow) || hol[s]) continue;
+    if(off.has(s) || offRangeOf(s) || have.has(s)) continue;
+    out.push({date:s, why:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dow]});
   }
   return out;
 }
@@ -1678,7 +1724,12 @@ function renderMissingDays(){
         <b>${fmtDate(x.date)}</b><span style="color:var(--text-3);font-size:11px">${x.why}</span>
         <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px" onclick="markDaysOff(['${x.date}'])">Day off</button></span>`).join('')}
     </div>
-    <div style="padding:0 16px 12px;font-size:11.5px;color:var(--text-3)">Forgot to record? Tap 📥 Import. Leave or holiday? Tap “Day off”.</div>
+    <div style="padding:0 16px 12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px">
+      <span>Days off from</span><input type="date" class="form-input" id="offFromD" style="width:auto;padding:4px 6px;font-size:14px">
+      <span>to</span><input type="date" class="form-input" id="offToD" style="width:auto;padding:4px 6px;font-size:14px">
+      <button class="btn btn-outline btn-sm" onclick="addOffRange('offFromD','offToD')">Add</button>
+    </div>
+    <div style="padding:0 16px 12px;font-size:11.5px;color:var(--text-3)">Forgot to record? Tap 📥 Import. Off that day? Tap “Day off”. All periods: Settings → 🏖 Days off.</div>
   </div>`;
 }
 function markDaysOff(list){
@@ -2804,6 +2855,7 @@ function exportPriceList(){
 
 // ══ SETTINGS ══
 function renderSettings(){
+  renderOffRanges();
   renderAccount();
   const cats={}; DB.services.forEach((s,i)=>{ const c=s.category||'Other'; if(!cats[c])cats[c]=[]; cats[c].push({...s,idx:i}); });
   document.getElementById('serviceListUI').innerHTML=Object.entries(cats).map(([cat,svcs])=>`
