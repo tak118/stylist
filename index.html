@@ -309,7 +309,7 @@ input:-webkit-autofill:focus {
           <span class="month-label" id="monthLabel"></span>
           <button class="month-btn" onclick="changeMonth(1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></button>
         </div>
-        <button class="btn btn-outline btn-sm" onclick="openPasteModal()">📥 Import</button>
+        <button class="btn btn-outline btn-sm" onclick="quickImport()">📥 Import</button>
         <button class="btn btn-primary btn-sm" onclick="nav('add')">+ New</button>
       </div>
     </div>
@@ -977,7 +977,7 @@ let apptProducts = [];
 let productOnlyItems = [];
 let amountManualOverride = false; // true when user has manually edited Amount
 let listManual = false;            // true when user has manually edited "Price before discount"
-const APP_VERSION = '2.7 (2026-12-01)';
+const APP_VERSION = '2.8 (2026-12-01)';
 
 // ══ FIREBASE SYNC with Email/Password Auth ══
 // Only Tak's own account can read/write (Firebase rules check the uid).
@@ -2558,6 +2558,15 @@ async function pasteFromClipboard(id){
   }catch(err){
     toast('Long-press the box and tap Paste'); el.focus();
   }
+}
+// Dashboard button: read the clipboard right away and go straight to the check screen.
+// If the clipboard can't be read (or holds no CSV), fall back to the paste box.
+async function quickImport(){
+  try{
+    const t=await navigator.clipboard.readText();
+    if(t && /メニュー|歩合合計/.test(t)){ if(importCSVText(t)) return; }
+  }catch(err){ /* permission refused → use the paste box */ }
+  openPasteModal();
 }
 function openPasteModal(){ document.getElementById('pasteModal').classList.add('open'); }
 function closePasteModal(){ document.getElementById('pasteModal').classList.remove('open'); }
