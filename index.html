@@ -2312,7 +2312,7 @@ function renderAnalytics(){
       <div class="bar-label">${m.label}</div>
       <div style="flex:1;display:flex;flex-direction:column;gap:3px">
         <div class="bar-track" style="height:18px"><div class="bar-fill" style="width:${m.total/maxM*100}%;background:linear-gradient(90deg,#818cf8,#a5b4fc)">${m.total>80?'$'+Math.round(m.total):''}</div></div>
-        <div class="bar-track" style="height:14px;background:#dcfce7"><div class="bar-fill" style="width:${m.total?m.comm/m.total*100:0}%;background:linear-gradient(90deg,var(--green),#34d399);font-size:10px">${m.comm>30?'$'+Math.round(m.comm):''}</div></div>
+        <div class="bar-track" style="height:14px;background:#dcfce7"><div class="bar-fill" style="width:${m.comm/maxM*100}%;background:linear-gradient(90deg,var(--green),#34d399);font-size:10px">${m.comm>30?'$'+Math.round(m.comm):''}</div></div>
       </div>
       <div class="bar-val" style="display:flex;flex-direction:column;gap:2px;align-items:flex-end">
         <span style="font-size:12px;font-weight:600">$${Math.round(m.total)}</span>
