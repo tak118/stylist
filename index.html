@@ -309,9 +309,11 @@ input:-webkit-autofill:focus {
           <span class="month-label" id="monthLabel"></span>
           <button class="month-btn" onclick="changeMonth(1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg></button>
         </div>
+        <button class="btn btn-outline btn-sm" onclick="openPasteModal()">📥 Import</button>
         <button class="btn btn-primary btn-sm" onclick="nav('add')">+ New</button>
       </div>
     </div>
+    <div id="missingDays"></div>
     <div class="stat-grid" id="statGrid"></div>
     <div class="card">
       <div class="card-header">
@@ -593,6 +595,14 @@ input:-webkit-autofill:focus {
           <input type="file" id="apptFile" accept=".csv,text/csv" style="display:none" onchange="readImportFile(event,openApptImport)">
           <input type="file" id="stubFile" accept=".csv,text/csv" style="display:none" onchange="readImportFile(event,openStubImport)">
         </div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+          <div class="form-label" style="margin-bottom:6px">Paste CSV <span style="font-weight:400;color:var(--text-3)">(appointments or pay stubs — found automatically)</span></div>
+          <textarea class="form-textarea" id="pasteCSVSettings" style="min-height:110px;font-family:ui-monospace,monospace;font-size:13px" placeholder="Copy the CSV card from Claude and paste it here"></textarea>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
+            <button class="btn btn-outline btn-sm" onclick="pasteFromClipboard('pasteCSVSettings')">📋 Paste from clipboard</button>
+            <button class="btn btn-primary btn-sm" onclick="importPastedCSV('pasteCSVSettings')">Check &amp; import</button>
+          </div>
+        </div>
       </div>
     </div>
     <div class="card">
@@ -777,6 +787,23 @@ input:-webkit-autofill:focus {
     </div>
   </div>
 </div>
+<!-- PASTE CSV MODAL -->
+<div class="overlay" id="pasteModal">
+  <div class="modal-box" style="max-width:560px">
+    <div class="modal-header"><div class="modal-title">📥 Import — paste CSV</div><button class="close-btn" onclick="closePasteModal()">✕</button></div>
+    <div class="modal-body" style="padding:16px">
+      <div style="font-size:12.5px;color:var(--text-2);line-height:1.6;margin-bottom:10px">Copy the CSV card from Claude, then tap <b>Paste from clipboard</b> (or paste into the box). Appointments and pay stubs are found automatically. You check everything before it is saved.</div>
+      <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-bottom:10px" onclick="pasteFromClipboard('pasteCSVModal')">📋 Paste from clipboard</button>
+      <textarea class="form-textarea" id="pasteCSVModal" style="min-height:140px;font-family:ui-monospace,monospace;font-size:13px" placeholder="…or long-press here and Paste"></textarea>
+    </div>
+    <div class="modal-footer" style="justify-content:flex-end">
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-outline btn-sm" onclick="closePasteModal()">Cancel</button>
+        <button class="btn btn-primary btn-sm" onclick="importPastedCSV('pasteCSVModal')">Check &amp; import</button>
+      </div>
+    </div>
+  </div>
+</div>
 <!-- PRICE LIST IMPORT MODAL -->
 <div class="overlay" id="priceModal">
   <div class="modal-box" style="max-width:860px">
@@ -935,7 +962,7 @@ let apptProducts = [];
 let productOnlyItems = [];
 let amountManualOverride = false; // true when user has manually edited Amount
 let listManual = false;            // true when user has manually edited "Price before discount"
-const APP_VERSION = '2.5 (2026-11-12)';
+const APP_VERSION = '2.6 (2026-12-01)';
 
 // ══ FIREBASE SYNC with Email/Password Auth ══
 // Only Tak's own account can read/write (Firebase rules check the uid).
@@ -1028,6 +1055,7 @@ function save(){
     products: DB.products,
     services: DB.services,
     payPeriods: DB.payPeriods || [],
+    daysOff: DB.daysOff || [],
     schemaVersion: DB.schemaVersion || 1,
     updatedAt: Date.now()
   };
@@ -1093,6 +1121,7 @@ async function pullFromFirebase(retried=false){
       if(remote.products) DB.products = remote.products;
       if(remote.services && remote.services.length && remote.services[0].category !== undefined) DB.services = remote.services;
       DB.payPeriods = remote.payPeriods || [];
+      DB.daysOff = remote.daysOff || [];
       DB.schemaVersion = remote.schemaVersion || 1;
       localStorage.setItem('stylistDB', JSON.stringify({...DB, updatedAt: remoteTime}));
       showSyncStatus('✓ Synced', 'var(--green)');
@@ -1200,6 +1229,7 @@ function load(){
       if(p.products) DB.products = p.products;
       if(p.services && p.services.length && p.services[0].category !== undefined) DB.services = p.services;
       DB.payPeriods = p.payPeriods || [];
+      DB.daysOff = p.daysOff || [];
       DB.schemaVersion = p.schemaVersion || 1;
     }
   } catch(e){}
@@ -1587,6 +1617,7 @@ function renderDashboard(){
     <div class="stat-card"><div class="stat-label">Today's Revenue</div><div class="stat-value"><sup>$</sup>${Math.round(tSales)}</div>
       <div class="stat-delta">${tCount} client${tCount!==1?'s':''} today</div></div>`;
 
+  renderMissingDays();
   document.getElementById('todayCount').textContent = tCount?`${tCount} appointment${tCount!==1?'s':''}`:'No appointments yet';
   const tb=document.getElementById('todayTable');
   tb.innerHTML=!tr.length
@@ -1602,6 +1633,57 @@ function renderDashboard(){
         <button class="btn btn-danger" onclick="deleteRecord('${r.id}')">🗑</button>
       </td>
     </tr>`).join('');
+}
+
+// ══ WORK DAYS WITH NO APPOINTMENTS (Thu, Sun, BC holidays; days off excluded) ══
+function ymd(y,m,d){ return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`; }
+function nthMonday(y,m,n){ const d=new Date(y,m,1); const first=1+((8-d.getDay())%7); return first+7*(n-1); }
+function bcHolidays(y){
+  const h={};
+  // Easter (Gregorian) → Good Friday
+  const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),
+        hh=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-hh-k)%7,mm=Math.floor((a+11*hh+22*l)/451),
+        em=Math.floor((hh+l-7*mm+114)/31)-1, ed=((hh+l-7*mm+114)%31)+1;
+  const gf=new Date(y,em,ed-2);
+  const v=new Date(y,4,24); v.setDate(24-((v.getDay()+6)%7));   // Monday on or before May 24
+  [[0,1,"New Year's Day"],[1,nthMonday(y,1,3),'Family Day'],[gf.getMonth(),gf.getDate(),'Good Friday'],[4,v.getDate(),'Victoria Day'],
+   [6,1,'Canada Day'],[7,nthMonday(y,7,1),'BC Day'],[8,nthMonday(y,8,1),'Labour Day'],[8,30,'Truth & Reconciliation'],
+   [9,nthMonday(y,9,2),'Thanksgiving'],[10,11,'Remembrance Day'],[11,25,'Christmas']].forEach(([m,dd,n])=>h[ymd(y,m,dd)]=n);
+  return h;
+}
+function missingWorkDays(y,m){
+  const today=todayStr(), hol=bcHolidays(y), off=new Set(DB.daysOff||[]);
+  const dates=DB.records.map(r=>r.date).filter(Boolean).sort();
+  if(!dates.length) return [];
+  const first=dates[0], have=new Set(dates), out=[];
+  const last=new Date(y,m+1,0).getDate();
+  for(let d=1; d<=last; d++){
+    const s=ymd(y,m,d); if(s>=today) break; if(s<first) continue;
+    const dow=new Date(y,m,d).getDay();
+    if(!(dow===4||dow===0||hol[s])) continue;
+    if(off.has(s)||have.has(s)) continue;
+    out.push({date:s, why:hol[s]||(dow===4?'Thu':'Sun')});
+  }
+  return out;
+}
+function renderMissingDays(){
+  const el=document.getElementById('missingDays'); if(!el) return;
+  const miss=missingWorkDays(currentYear,currentMonth);
+  if(!miss.length){ el.innerHTML=''; return; }
+  el.innerHTML=`<div class="card" style="border-color:#fcd34d;background:#fffbeb;margin-bottom:16px">
+    <div class="card-header"><span class="card-title" style="color:var(--amber)">📅 Work days with no appointments (${miss.length})</span>
+      <button class="btn btn-outline btn-sm" onclick="markDaysOff(${JSON.stringify(miss.map(x=>x.date)).replace(/"/g,'&quot;')})">All were days off</button></div>
+    <div class="card-body" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px">
+      ${miss.map(x=>`<span style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #fde68a;border-radius:8px;padding:5px 8px;font-size:13px">
+        <b>${fmtDate(x.date)}</b><span style="color:var(--text-3);font-size:11px">${x.why}</span>
+        <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px" onclick="markDaysOff(['${x.date}'])">Day off</button></span>`).join('')}
+    </div>
+    <div style="padding:0 16px 12px;font-size:11.5px;color:var(--text-3)">Forgot to record? Tap 📥 Import. Leave or holiday? Tap “Day off”.</div>
+  </div>`;
+}
+function markDaysOff(list){
+  DB.daysOff=[...new Set([...(DB.daysOff||[]), ...list])].sort();
+  save(); renderDashboard(); toast(`✓ ${list.length} day${list.length>1?'s':''} marked as off`);
 }
 
 // ══ SERVICE PICKER (multi-select) ══
@@ -2394,6 +2476,40 @@ function readImportFile(e, fn){
   rd.onload=ev=>{ try{ fn(parseCSV(ev.target.result)); }catch(err){ console.error(err); toast('⚠️ Could not read the CSV'); } };
   rd.readAsText(f,'utf-8');
 }
+// Paste: the CSV text from Claude's copy card → same check screen as the file import
+function importCSVText(text){
+  text=String(text||'').replace(/^\uFEFF/,'').replace(/\u00A0/g,' ');
+  const lines=text.split(/\r?\n/).filter(l=>!/^\s*```/.test(l));   // drop ``` fences if they came along
+  const hi=lines.findIndex(l=>/メニュー|歩合合計/.test(l));
+  if(hi<0){ toast('⚠️ No CSV header found (needs メニュー or 歩合合計)'); return false; }
+  const head=lines[hi], sep=(head.includes('\t')&&!head.includes(','))?'\t':',';
+  const rows=parseCSV(lines.slice(hi).join('\n'), sep);
+  if(rows.length<2){ toast('⚠️ Only a header — no rows to import'); return false; }
+  const hd=rows[0].map(h=>h.trim());
+  if(hd.includes('歩合合計')) openStubImport(rows);
+  else if(hd.includes('メニュー')) openApptImport(rows);
+  else { toast('⚠️ Unknown CSV'); return false; }
+  return document.getElementById('importModal').classList.contains('open');
+}
+function importPastedCSV(id){
+  const el=document.getElementById(id), t=el.value;
+  if(!t.trim()){ toast('Paste the CSV first'); return; }
+  try{
+    if(importCSVText(t)){ el.value=''; closePasteModal(); }
+  }catch(err){ console.error(err); toast('⚠️ Could not read the CSV'); }
+}
+async function pasteFromClipboard(id){
+  const el=document.getElementById(id);
+  try{
+    const t=await navigator.clipboard.readText();
+    if(!t||!t.trim()){ toast('Clipboard is empty'); return; }
+    el.value=t; importPastedCSV(id);
+  }catch(err){
+    toast('Long-press the box and tap Paste'); el.focus();
+  }
+}
+function openPasteModal(){ document.getElementById('pasteModal').classList.add('open'); }
+function closePasteModal(){ document.getElementById('pasteModal').classList.remove('open'); }
 function csvObjects(rows){ const hd=rows[0].map(h=>h.trim()); return rows.slice(1).map(r=>Object.fromEntries(hd.map((h,i)=>[h,(r[i]||'').trim()]))); }
 function closeImport(){ document.getElementById('importModal').classList.remove('open'); IMP=null; }
 function openImport(title, apply){
@@ -2560,14 +2676,14 @@ function stubCell(p, base){
 }
 
 // ══ PRICE LIST (CSV import / export) ══
-function parseCSV(text){
-  text=text.replace(/^﻿/,'');
+function parseCSV(text, sep=','){
+  text=text.replace(/^\uFEFF/,'');
   const rows=[]; let row=[], f='', q=false;
   for(let i=0;i<text.length;i++){
     const c=text[i];
     if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
     else if(c==='"') q=true;
-    else if(c===','){ row.push(f); f=''; }
+    else if(c===sep){ row.push(f); f=''; }
     else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(f); rows.push(row); row=[]; f=''; }
     else f+=c;
   }
